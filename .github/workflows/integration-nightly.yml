@@ -132,14 +132,21 @@ jobs:
           KEY_RESPONSE=$(curl -s -X POST $ADMIN_URL/v1/admin/api-keys \
             -H "Content-Type: application/json" \
             -H "X-Admin-API-Key: $ADMIN_KEY" \
-            -d '{"tenant_id":"integration-test","name":"integration-key","permissions":["admin:read","admin:write"]}')
-          echo "Key response: $KEY_RESPONSE"
+            -d '{
+              "tenant_id": "integration-test",
+              "name": "integration-key",
+              "permissions": [
+                "reservations:create", "reservations:commit", "reservations:release",
+                "reservations:extend", "reservations:list", "balances:read",
+                "budgets:write", "webhooks:write"
+              ]
+            }')
           API_KEY=$(echo "$KEY_RESPONSE" | jq -r '.key_secret')
           if [ -z "$API_KEY" ] || [ "$API_KEY" = "null" ]; then
             echo "Failed to extract API key"
             exit 1
           fi
-          echo "API key created: ${API_KEY:0:14}..."
+          echo "::add-mask::$API_KEY"
 
           # Export for subsequent steps
           echo "CYCLES_API_KEY=$API_KEY" >> $GITHUB_ENV
