@@ -22,7 +22,7 @@ flowchart LR
     SDK["Cycles SDK / middleware<br/>Python · TypeScript · Java · Rust · MCP"]
     ACTIONS["Downstream actions<br/>LLMs · tools · APIs · email · DB writes · jobs"]
     AGENT -->|"intent: subject + action + estimate"| SDK
-    SDK -->|"2. execute"| ACTIONS
+    SDK -->|"2. apply any caps, then execute"| ACTIONS
     ACTIONS -->|"actual usage / outcome"| SDK
   end
 
@@ -30,11 +30,11 @@ flowchart LR
   %% Enforcement path — crosses the agent runtime boundary
   %% =========================
   SDK -->|"1. reserve before execution<br/>POST /v1/reservations"| RUNTIME["Cycles Runtime Server<br/>pre-execution authority"]
-  RUNTIME -->|"ALLOW + reservation_id<br/>or DENY + reason"| SDK
-  SDK -.->|"on DENY: skip + surface reason"| AGENT
+  RUNTIME -->|"reservation ID and any caps<br/>or reason for denial"| SDK
+  SDK -.->|"on denial: skip action"| AGENT
 
   SDK -->|"3a. commit actual usage"| RUNTIME
-  SDK -->|"3b. release on cancel / failure"| RUNTIME
+  SDK -->|"3b. release unused reservation"| RUNTIME
 
   %% =========================
   %% State and governance
@@ -71,8 +71,8 @@ flowchart LR
 Cycles is not a proxy and not a workflow engine. It does not execute tools or inspect payloads. It provides a synchronous authority check around actions that create cost, risk, or side effects.
 
 1. **Reserve** estimated exposure before the action runs.
-2. **Execute** the LLM/tool/API call only if Cycles allows it.
-3. **Commit** actual usage, or **release** the reservation if the action failed or was canceled.
+2. **Execute** on `ALLOW`, or apply the returned limits before executing on `ALLOW_WITH_CAPS`. Skip the call on denial.
+3. **Commit** any usage incurred, including partial usage. The runtime returns any unused balance on commit. **Release** a reservation that went entirely unused.
 4. **Enforce** budgets, action policies, tenant boundaries, retries, and concurrency from one runtime control point.
 
 ## Components shown above

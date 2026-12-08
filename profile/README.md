@@ -15,37 +15,23 @@
 ## Architecture at a glance
 
 ```mermaid
----
-config:
-  look: handDrawn
-  theme: neutral
----
-flowchart LR
-  subgraph APP["Your agent runtime"]
-    direction TB
-    AGENT["AI agent"]
-    SDK["Cycles SDK"]
-    ACTION["LLM · tool · API · write"]
-    AGENT -->|"intent + estimate"| SDK
-    SDK -->|"2. execute (if ALLOW)"| ACTION
-    ACTION -->|"actual usage"| SDK
-  end
-
-  SDK -->|"1. reserve"| RUNTIME["Cycles Runtime<br/>authority check"]
-  RUNTIME -->|"ALLOW or DENY"| SDK
-  SDK -->|"3. commit / release"| RUNTIME
-
-  %% Colors group nodes by ownership: blue = your code, teal = Cycles, grey = downstream actions.
-  classDef agent fill:#eef6ff,stroke:#2563eb,stroke-width:1px,color:#111827;
-  classDef cycles fill:#ecfdf5,stroke:#059669,stroke-width:1px,color:#111827;
-  classDef action fill:#f8fafc,stroke:#64748b,stroke-width:1px,color:#111827;
-
-  class AGENT agent;
-  class SDK,RUNTIME cycles;
-  class ACTION action;
+sequenceDiagram
+    participant C as Cycles runtime
+    participant A as Agent + SDK
+    participant T as Model or tool
+    A->>C: Reserve estimate
+    alt Denied
+        C-->>A: Reason for denial
+    else Approved
+        C-->>A: ALLOW or ALLOW_WITH_CAPS
+        A->>A: Apply any caps
+        A->>T: Execute action
+        T-->>A: Result and usage
+        A->>C: Commit actual usage
+    end
 ```
 
-The agent declares intent, the SDK reserves with the Cycles runtime, executes only if allowed, then commits actual usage or releases the reservation. Cycles is a synchronous authority check — not a proxy, not a workflow engine.
+Cycles checks the budget before the agent calls the model or tool. A denial stops the call. If the agent cancels an approved action before it incurs usage, it releases the unused reservation.
 
 > Want the full picture (admin server, dashboard, state store, events)? See **[ARCHITECTURE.md](https://github.com/runcycles/.github/blob/main/ARCHITECTURE.md)**.
 
@@ -82,20 +68,35 @@ Add to your `claude_desktop_config.json` (or equivalent):
 ### Python — decorator on your existing LLM calls
 
 ```bash
-pip install runcycles
+pip install runcycles openai
 ```
 
 ```python
-from runcycles import CyclesClient, CyclesConfig, set_default_client, cycles
+from openai import OpenAI
+from runcycles import CyclesClient, CyclesConfig, cycles, get_cycles_context
 
-set_default_client(CyclesClient(CyclesConfig.from_env()))
+budget = CyclesClient(CyclesConfig.from_env())
+llm = OpenAI()
 
-@cycles(estimate=1000, action_kind="llm.completion", action_name="gpt-4")
-def summarize(text: str) -> str:
-    return openai.chat.completions.create(...)  # your existing LLM call
+
+@cycles(
+    client=budget,
+    estimate=1000,
+    unit="TOKENS",
+    actual=lambda reply: reply.usage.total_tokens,
+    action_kind="llm.completion",
+    action_name="gpt-4.1-mini",
+)
+def summarize(text: str):
+    if get_cycles_context().decision == "ALLOW_WITH_CAPS":
+        raise ValueError("This example requires an uncapped reservation")
+    return llm.chat.completions.create(
+        model="gpt-4.1-mini",
+        messages=[{"role": "user", "content": f"Summarize this text: {text}"}],
+    )
 ```
 
-The `@cycles` decorator reserves budget before the function runs, commits actuals on return, and releases on exception. Set `CYCLES_BASE_URL`, `CYCLES_API_KEY`, and `CYCLES_TENANT` in your env.
+Set `CYCLES_BASE_URL`, `CYCLES_API_KEY`, `CYCLES_TENANT`, and `OPENAI_API_KEY` for a tenant with a `TOKENS` budget. Calling `summarize("…")` reserves an estimated 1,000 tokens and commits the total input and output tokens reported by OpenAI. This example skips capped calls and releases their unused reservations.
 
 Other SDKs: **[TypeScript](https://github.com/runcycles/cycles-client-typescript)** · **[Spring Boot / Java](https://github.com/runcycles/cycles-spring-boot-starter)** · **[Rust](https://github.com/runcycles/cycles-client-rust)**.
 
@@ -152,13 +153,13 @@ Think of it as a **budget authority for autonomous execution**: the layer that d
 
 ## How it works
 
-The diagram above shows the synchronous loop. In one sentence: the SDK reserves estimated exposure with the Cycles runtime *before* the agent's action runs, executes only on `ALLOW`, then commits actual usage or releases the reservation.
+The SDK requests a reservation for the estimated exposure. On `ALLOW`, the agent can proceed. On `ALLOW_WITH_CAPS`, it must apply the returned limits before proceeding or release the unused reservation. If the runtime denies the request, the agent skips the action.
 
 This makes it possible to stop work before budgets are exceeded, avoid double-spend under retries, reconcile actual vs estimated usage, enforce limits across parent and child scopes, and run policies in shadow before blocking production traffic.
 
 ## What Cycles enforces
 
-- **Deterministic reserve → commit control** — reserve before execution, commit actual usage after, release on cancel or under-spend
+- **Deterministic reserve → commit control** — the agent commits actual usage, even when it uses less than estimated. The runtime returns any unused balance on commit.
 - **Hierarchical budgeting** across `tenant / workspace / app / workflow / agent / toolset` scopes, with inherited parent limits
 - **Idempotency under retries and concurrency** — duplicate requests, worker crashes, partial retries, delayed commits all behave correctly
 - **Shadow mode and progressive rollout** — simulate and tune policies before turning on hard enforcement
@@ -193,7 +194,7 @@ Its purpose is specific: **make autonomous exposure explicit, bounded, and enfor
 
 - **account before enforce**
 - **reserve before execute**
-- **commit actuals, release remainder**
+- **commit actual usage or release an unused reservation**
 - **make retries safe**
 - **keep the protocol independent of the runtime**
 - **support shadow mode before hard stops**
