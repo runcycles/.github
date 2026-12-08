@@ -80,12 +80,12 @@ Cycles do not claim to measure truth. They provide a common unit for **declaring
 
 Cycles introduces a deterministic execution pattern:
 
-1. **Declare intent**
-2. **Reserve exposure**
-3. **Execute**
-4. **Commit actual usage or release the remainder**
+1. **Declare intent.** Identify the action and who will take it.
+2. **Reserve exposure.** Ask for the estimated amount before starting work.
+3. **Act within the decision.** Stop on denial. If approval carries limits, apply them before executing.
+4. **Settle the reservation.** Commit the usage incurred. Release the reservation if it went unused.
 
-This is the core invariant.
+If an agent reserves 100 units and uses 60, it commits 60. The runtime returns the other 40 to the budget as part of that commit. If the agent cancels before it uses any units, it releases all 100.
 
 Autonomous systems should not discover their exposure only after execution. They should reserve bounded room to act before they act.
 
