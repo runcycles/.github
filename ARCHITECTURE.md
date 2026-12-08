@@ -9,60 +9,26 @@ For deployment topology, configuration, and component-level docs (ports, modules
 ```mermaid
 ---
 config:
-  look: handDrawn
-  theme: neutral
+  flowchart:
+    padding: 10
+    nodeSpacing: 24
+    rankSpacing: 42
 ---
-flowchart LR
-  %% =========================
-  %% Agent side — everything inside this box runs in your application process
-  %% =========================
-  subgraph APP["Agent application / workflow runtime"]
-    direction TB
-    AGENT["AI agent"]
-    SDK["Cycles SDK / middleware<br/>Python · TypeScript · Java · Rust · MCP"]
-    ACTIONS["Downstream actions<br/>LLMs · tools · APIs · email · DB writes · jobs"]
-    AGENT -->|"intent: subject + action + estimate"| SDK
-    SDK -->|"2. apply any caps, then execute"| ACTIONS
-    ACTIONS -->|"actual usage / outcome"| SDK
-  end
+flowchart TB
+    accTitle: Full Cycles system
+    accDescr: The agent reserves budget with the runtime server before calling a model or tool. The dashboard manages budgets through the admin server. Both servers use Redis. The events service reads the Redis stream and delivers webhooks to subscribers.
 
-  %% =========================
-  %% Enforcement path — crosses the agent runtime boundary
-  %% =========================
-  SDK -->|"1. reserve before execution<br/>POST /v1/reservations"| RUNTIME["Cycles Runtime Server<br/>pre-execution authority"]
-  RUNTIME -->|"reservation ID and any caps<br/>or reason for denial"| SDK
-  SDK -.->|"on denial: skip action"| AGENT
+    agent["Agent + SDK"] -->|Run if approved| action["Model, tool or API"]
+    agent <-->|Reserve / settle| runtime["Runtime server"]
+    dashboard["Dashboard"] -->|Manage budgets| admin["Admin server"]
 
-  SDK -->|"3a. commit actual usage"| RUNTIME
-  SDK -->|"3b. release unused reservation"| RUNTIME
-
-  %% =========================
-  %% State and governance
-  %% =========================
-  RUNTIME -->|"atomic reserve / commit / release"| STORE["State store<br/>budgets · reservations · balances · quota counters"]
-
-  ADMIN["Cycles Admin Server<br/>tenants · budgets · policies · API keys"] --> STORE
-  DASH["Cycles Dashboard<br/>operators / SaaS admins"] --> ADMIN
-
-  RUNTIME -->|"events"| EVENTS["Events / webhooks<br/>denials · overages · thresholds · audit trail"]
-  ADMIN -->|"governance events"| EVENTS
-
-  %% =========================
-  %% Styles — colors group nodes by ownership.
-  %% blue = your code; teal = Cycles components; orange = state; grey = downstream/external.
-  %% =========================
-  classDef agent fill:#eef6ff,stroke:#2563eb,stroke-width:1px,color:#111827;
-  classDef cycles fill:#ecfdf5,stroke:#059669,stroke-width:1px,color:#111827;
-  classDef state fill:#fff7ed,stroke:#ea580c,stroke-width:1px,color:#111827;
-  classDef action fill:#f8fafc,stroke:#64748b,stroke-width:1px,color:#111827;
-  classDef external fill:#f8fafc,stroke:#64748b,stroke-width:1px,color:#111827;
-
-  class AGENT agent;
-  class SDK,RUNTIME,ADMIN,DASH cycles;
-  class STORE state;
-  class ACTIONS action;
-  class EVENTS external;
+    runtime --> redis[("Redis")]
+    admin --> redis
+    redis -.->|Event stream| events["Events service"]
+    events -.->|Webhooks| subscribers["Subscribers"]
 ```
+
+The agent calls the model or tool directly after the runtime grants a reservation. Operators manage budgets through the dashboard and admin server. Both servers use Redis, and the events service reads its event stream to deliver webhooks asynchronously.
 
 > Works with LangGraph, CrewAI, OpenAI Agents SDK, MCP clients (Claude Desktop, Cursor, Windsurf), and custom runtimes via the SDKs.
 
